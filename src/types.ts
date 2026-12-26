@@ -18,6 +18,8 @@ export interface ImportedFont {
     extension: string;
     fontName: string;
     fontStyle: string;
+    fontVersion?: string;
+    defaultWeight?: number;
     fontWeight: number;
     variationAxes: Record<string, FontVariationAxis>;
     coverage: FontCoverage;
@@ -62,6 +64,7 @@ export interface State {
     fonts: ImportedFont[];
     presets: SavedPreset[];
     active: string;
+    librarySplit?: number;
 }
 export const emptyRule = (): Rule => ({ fonts: [] });
 export const initial = (): State => ({

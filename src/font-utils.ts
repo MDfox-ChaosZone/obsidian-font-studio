@@ -366,10 +366,24 @@ export function runtimeFamily(id: string): string {
     return `FS_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 }
 
+export function familyForDisplay(stack: string, fonts: ImportedFont[]): string {
+    // Computed CSS serializes names containing commas as quoted strings.
+    for (const token of stack.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,\s][^,]*/g) ?? []) {
+        const name = token.trim().replace(/^["']|["']$/g, "").replace(/\\(["'\\])/g, "$1");
+        if (!name || name === "??" || name.startsWith("FS_emoji_local_")) continue;
+        const alias = /^FS_([a-f0-9]{64})(?:_(emoji|preview))?$/i.exec(name);
+        if (!alias) return name;
+        if (alias[2] === "emoji") continue;
+        const font = fonts.find(f => f.id === alias[1]);
+        if (font) return importedFamilyName(font);
+    }
+    return "";
+}
+
 export function quoteFamily(family: string): string {
     // Family names can come from imported preset files; a raw newline would end the CSS string.
     return `"${family
-        .replace(/[\u0000-\u001f\u007f]/g, " ")
+        .replace(/\p{Cc}/gu, " ")
         .replace(/\\/g, "\\\\")
         .replace(/"/g, '\\"')}"`;
 }

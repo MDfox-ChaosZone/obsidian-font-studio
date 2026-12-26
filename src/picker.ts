@@ -14,7 +14,7 @@ export function openFontPicker(
     anchor: HTMLButtonElement,
     selected: () => Choice[],
     toggle: (choice: Choice) => void,
-    weight?: { value?: number; set: (n?: number) => void },
+    renderWeight?: (parent: HTMLElement) => () => void,
 ) {
     const tr = studio.tr.bind(studio),
         doc = anchor.ownerDocument,
@@ -30,22 +30,11 @@ export function openFontPicker(
     search.setAttr("aria-label", tr("搜索字体", "Search fonts"));
     search.maxLength = 256;
     const list = panel.createDiv({ cls: "fs-picker-list" });
-    if (weight) {
-        const row = panel.createEl("label", { cls: "fs-picker-weight", text: tr("字重", "Weight") });
-        const field = row.createEl("input", { type: "number" });
-        field.min = "1";
-        field.max = "1000";
-        field.placeholder = tr("跟随默认", "Inherit");
-        field.value = weight.value?.toString() ?? "";
-        field.onchange = () => {
-            if (!field.value || field.validity.valid)
-                weight.set(field.value ? field.valueAsNumber : undefined);
-        };
-    }
+    const syncWeight = renderWeight?.(panel);
     let local: string[] = [],
         loading = false;
-    const choices = studio.state.fonts.map(
-        (f) => ({ kind: "library", hash: f.id, name: f.fontName + " · " + f.fontStyle }) as Choice,
+    const choices = studio.state.fonts.map<Choice>(
+        (f) => ({ kind: "library", hash: f.id, name: f.fontName + " · " + f.fontStyle }),
     );
     function addOption(c: Choice, manual = false) {
         const checked = selected().some((v) => sameChoice(v, c));
@@ -61,6 +50,7 @@ export function openFontPicker(
         };
     }
     function render() {
+        syncWeight?.();
         list.empty();
         const query = search.value.trim(),
             key = query.toLocaleLowerCase();

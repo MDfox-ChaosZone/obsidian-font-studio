@@ -1,19 +1,18 @@
 import {
     App,
-    Component,
-    MarkdownRenderer,
+    Menu,
     Modal,
-    Notice,
     Platform,
     FileSystemAdapter,
     setIcon,
     PluginSettingTab,
     Setting,
 } from "obsidian";
+import { EXAMPLE_BYTES } from "./download";
 import type FontStudio from "./main";
-import { createId, groupImportedFonts, runtimeFamily } from "./font-utils";
-import { missing, referenced } from "./preset";
-import { fontFaces } from "./typography";
+import { createId } from "./font-utils";
+import { missing } from "./preset";
+import { renderLibraryRows } from "./library";
 
 import { measureTypography, renderCard } from "./cards";
 import type { Target } from "./types";
@@ -58,8 +57,23 @@ export class StudioTab extends PluginSettingTab {
     name: string;
     private sections = new Map<string, boolean>();
     private blocks = new Set<Target>();
-    private observer?: IntersectionObserver;
-    private previewStyle?: HTMLStyleElement;
+    private readonly libraryVariants = new Map<string, string>();
+    private cleanupLibrary?: () => void;
+    private downloadButton?: HTMLButtonElement;
+    private downloadPanel?: HTMLElement;
+    private downloadLabel?: HTMLElement;
+    private downloadBar?: HTMLProgressElement;
+
+    updateDownloadStatus() {
+        if (!this.downloadPanel || !this.downloadLabel || !this.downloadBar || !this.downloadButton) return;
+        const status = this.studio.exampleStatus;
+        this.downloadButton.disabled = !!status;
+        this.downloadPanel.hidden = !status;
+        if (!status) return;
+        this.downloadLabel.setText(status.label);
+        if (status.received === undefined) this.downloadBar.removeAttribute("value");
+        else this.downloadBar.value = status.received;
+    }
     private frame = 0;
     private remeasure?: () => void;
     updateReadouts() {
@@ -98,8 +112,8 @@ export class StudioTab extends PluginSettingTab {
         this.remeasure = undefined;
         this.closePicker?.();
         this.closePicker = undefined;
-        this.observer?.disconnect();
-        this.previewStyle?.remove();
+        this.cleanupLibrary?.();
+        this.cleanupLibrary = undefined;
     }
     hide() {
         this.cleanup();
@@ -116,10 +130,17 @@ export class StudioTab extends PluginSettingTab {
         const box = root.createDiv({ cls: "fs-manager" }),
             tr = this.tr;
         this.presets(box);
-        const metrics = measureTypography(document.body),
+        this.downloadPanel = box.createDiv({ cls: "fs-download-progress" });
+        this.downloadLabel = this.downloadPanel.createDiv();
+        this.downloadBar = this.downloadPanel.createEl("progress");
+        this.downloadBar.max = EXAMPLE_BYTES;
+        this.downloadBar.setAttr("aria-label", tr("示例方案下载进度", "Example download progress"));
+        this.updateDownloadStatus();
+        const noteBody = this.app.workspace.containerEl.ownerDocument.body;
+        const metrics = measureTypography(noteBody, this.studio.state.fonts),
             callbacks: Array<() => void> = [];
         this.remeasure = () => {
-            const fresh = measureTypography(document.body);
+            const fresh = measureTypography(noteBody, this.studio.state.fonts);
             for (const [t, v] of fresh) metrics.set(t, v);
             for (const fn of callbacks) fn();
         };
@@ -234,8 +255,23 @@ export class StudioTab extends PluginSettingTab {
         );
         del.disabled = state.presets.length === 1;
         del.addClass("fs-danger");
-        const extra = bar.createDiv({ cls: "fs-extra" });
-        this.button(extra, tr("下载示例方案", "Download example"), () =>
+        const actions = Array.from(bar.querySelectorAll("button"));
+        for (const action of actions) action.addClass("fs-preset-action");
+        const more = bar.createEl("button", { type: "button", cls: "fs-preset-more" });
+        more.title = tr("预设操作", "Preset actions");
+        more.setAttr("aria-label", more.title);
+        more.setAttr("aria-haspopup", "menu");
+        setIcon(more, "ellipsis");
+        more.onclick = () => {
+            const menu = new Menu();
+            for (const action of actions) {
+                menu.addItem(item => item.setTitle(action.textContent ?? "")
+                    .setDisabled(action.disabled).onClick(() => action.click()));
+            }
+            const rect = more.getBoundingClientRect();
+            menu.showAtPosition({ x: rect.left, y: rect.bottom }, more.ownerDocument);
+        };
+        this.downloadButton = this.button(bar, tr("下载示例方案", "Download example"), () =>
             this.confirm(
                 tr("下载作者示例方案？", "Download the author’s preset?"),
                 tr(
@@ -246,34 +282,7 @@ export class StudioTab extends PluginSettingTab {
                 () => s.downloadExample(),
             ),
         );
-        this.button(extra, tr("排版预览", "Preview"), () => {
-            const m = new Modal(this.app);
-            m.setTitle(tr("排版预览", "Typography preview"));
-            const sample = m.contentEl.createDiv({ cls: "fs-preview markdown-rendered" });
-            sample.createDiv({ cls: "inline-title", text: tr("山间手记", "Field journal") });
-            sample.createEl("h2", { text: "山间来信 · Field notes" });
-            const line = sample.createEl("p");
-            line.appendText("雨后的山径，");
-            line.createEl("strong", { text: "青苔与石纹。" });
-            line.appendText(" A walk through ");
-            line.createEl("em", { text: "quiet woods" });
-            line.appendText(" 🌿");
-            line.createEl("code", { text: "trail.md" });
-            sample.createEl("pre").createEl("code", { text: 'const season = "秋";' });
-            const renderer = new Component();
-            renderer.load();
-            m.onClose = () => renderer.unload();
-            m.open();
-            this.run(() =>
-                MarkdownRenderer.render(
-                    this.app,
-                    "$x^2+y^2$\n\n$$\\frac{1}{2}+\\text{山径}$$",
-                    sample,
-                    "",
-                    renderer,
-                ),
-            );
-        });
+        this.downloadButton.addClass("fs-download-example");
         const absent = missing(p, state.fonts);
         if (absent.length)
             root.createEl("p", {
@@ -313,19 +322,28 @@ export class StudioTab extends PluginSettingTab {
         const info = tools.createSpan({ cls: "fs-info" });
         setIcon(info, "info");
         info.tabIndex = 0;
-        info.title = tr(
-            "支持 WOFF2、WOFF、TTF、OTF，可同时导入多个字重。",
-            "Import WOFF2, WOFF, TTF or OTF files, including multiple weights.",
+        const tip = info.createSpan({ cls: "fs-library-tip" });
+        tip.setAttr("role", "tooltip");
+        tip.appendText(
+            tr(
+                "推荐使用体积较小的 WOFF2 字体。TTF/OTF 字体可用 ",
+                "WOFF2 keeps font files compact. Convert TTF/OTF with ",
+            ),
         );
-        info.setAttr("aria-label", info.title);
+        tip.createEl("a", { text: "CloudConvert", href: "https://cloudconvert.com/ttf-to-woff2" });
+        tip.appendText(tr(" 在线转换，或使用 ", " online, or use "));
+        tip.createEl("a", { text: "FontConvert", href: "https://github.com/MDfox-ChaosZone/Font-Converter" });
+        tip.appendText(tr(" 在本地转换。", " locally."));
+        info.setAttr("aria-label", tr("字体格式说明", "Font format information"));
+        tip.id = "fs-library-format-tip";
+        info.setAttr("aria-describedby", tip.id);
         const bar = tools.createDiv({ cls: "fs-actions" });
         const adapter = this.app.vault.adapter;
         if (Platform.isDesktopApp && adapter instanceof FileSystemAdapter) {
             this.button(bar, tr("打开字体文件夹", "Open font folder"), async () => {
                 if (!(await adapter.exists(this.studio.fontRoot))) await adapter.mkdir(this.studio.fontRoot);
-                const err = await require("electron").shell.openPath(
-                    adapter.getFullPath(this.studio.fontRoot),
-                );
+                const { shell } = require("electron") as { shell: { openPath(path: string): Promise<string> } };
+                const err = await shell.openPath(adapter.getFullPath(this.studio.fontRoot));
                 if (err) throw new Error(err);
             });
         }
@@ -354,65 +372,8 @@ export class StudioTab extends PluginSettingTab {
             return;
         }
 
-        const style = root.ownerDocument.createElement("style");
-        root.ownerDocument.head.appendChild(style);
-        this.previewStyle = style;
-        const previews = new Map<Element, () => void>();
-        this.observer = new IntersectionObserver((entries) => {
-            for (const { target, isIntersecting } of entries)
-                if (isIntersecting) {
-                    previews.get(target)?.();
-                    this.observer?.unobserve(target);
-                }
-        });
-        for (const group of groupImportedFonts(fonts)) {
-            root.createEl("h3", { text: group.familyName });
-            for (const f of group.fonts) {
-                const row = new Setting(root)
-                    .setName(
-                        f.fontStyle +
-                            " · " +
-                            (f.variationAxes.wght
-                                ? f.variationAxes.wght.min + "–" + f.variationAxes.wght.max
-                                : f.fontWeight),
-                    )
-                    .setDesc(f.originalName);
-                row.addExtraButton((b) =>
-                    b
-                        .setIcon("trash-2")
-                        .setTooltip(tr("移除字体", "Remove font"))
-                        .onClick(() =>
-                            this.run(async () => {
-                                if (this.studio.state.presets.some((p) => referenced(p, fonts).includes(f))) {
-                                    new Notice(
-                                        tr(
-                                            "请先从使用此字体的预设中移除它。",
-                                            "Remove this font from the presets that use it first.",
-                                        ),
-                                    );
-                                    return;
-                                }
-                                await this.studio.app.vault.adapter.remove(this.studio.path(f));
-                                this.studio.state.fonts = this.studio.state.fonts.filter(
-                                    (x) => x.id !== f.id,
-                                );
-                                await this.studio.changed();
-                                this.display();
-                            }),
-                        ),
-                );
-                const sample = root.createEl("p", { cls: "fs-specimen", text: "山川与星河 · Aa Bb 0123" });
-                previews.set(sample, () => {
-                    const family = runtimeFamily(f.id) + "_preview";
-                    style.append(
-                        root.ownerDocument.createTextNode(fontFaces(f, [], this.studio.url, family)),
-                    );
-                    sample.style.fontFamily = family;
-                    sample.style.fontWeight = String(f.fontWeight);
-                    sample.style.fontStyle = /italic/i.test(f.fontStyle) ? "italic" : "normal";
-                });
-                this.observer.observe(sample);
-            }
-        }
+        this.cleanupLibrary = renderLibraryRows(section, this.studio, this.libraryVariants, () =>
+            this.display(),
+        );
     }
 }

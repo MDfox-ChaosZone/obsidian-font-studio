@@ -1,7 +1,37 @@
 import { setIcon } from "obsidian";
 import type FontStudio from "./main";
-import { emptyRule, isScale, sizeRange, Target, Rule } from "./types";
+import { emptyRule, isScale, sizeRange, Target, ImportedFont } from "./types";
+import { familyForDisplay } from "./font-utils";
 import { openFontPicker, sameChoice } from "./picker";
+
+function sliderRow(
+    parent: HTMLElement,
+    label: string,
+    name: string,
+    resetLabel: string,
+    reset: () => void,
+) {
+    const row = parent.createDiv({ cls: "fs-slider" });
+    row.createSpan({ cls: "fs-slider-label", text: label });
+    const slider = row.createEl("input", { type: "range" });
+    const readout = row.createDiv({ cls: "fs-readout" });
+    const field = readout.createEl("input", { type: "number", cls: "fs-size-number" });
+    for (const input of [slider, field]) input.setAttr("aria-label", name);
+    const button = row.createEl("button", { type: "button", cls: "fs-icon fs-reset-icon" });
+    button.title = resetLabel;
+    button.setAttr("aria-label", name + " · " + resetLabel);
+    setIcon(button, "rotate-ccw");
+    button.onclick = reset;
+    return { slider, field, readout, button };
+}
+
+function setSliderValue(slider: HTMLInputElement, value: number) {
+    slider.value = String(value);
+    const min = Number(slider.min);
+    const span = Number(slider.max) - min;
+    const percent = span > 0 ? 100 * (slider.valueAsNumber - min) / span : 0;
+    slider.style.setProperty("--fs-fill", percent + "%");
+}
 
 const targets: Record<Target, [string, string, string, string]> = {
     ui: ["界面字体", "Interface font", "用于菜单、侧栏和设置", "Menus, sidebars and settings"],
@@ -21,7 +51,7 @@ const targets: Record<Target, [string, string, string, string]> = {
     h5: ["五级标题", "Heading 5", "H5", "H5"],
     h6: ["六级标题", "Heading 6", "H6", "H6"],
 };
-export function measureTypography(root: HTMLElement) {
+export function measureTypography(root: HTMLElement, fonts: ImportedFont[]) {
     const sample = root.createDiv({ cls: "fs-measure markdown-preview-view markdown-rendered" });
     sample.setAttr("aria-hidden", "true");
     const els: Partial<Record<Target, HTMLElement>> = {
@@ -37,15 +67,14 @@ export function measureTypography(root: HTMLElement) {
         emoji: sample,
     };
     for (const t of ["h1", "h2", "h3", "h4", "h5", "h6"] as const) els[t] = sample.createEl(t);
-    const values = new Map<Target, { size: number; family: string }>();
+    const values = new Map<Target, { size: number; family: string; weight: number }>();
     for (const [key, el] of Object.entries(els)) {
         const style = root.win.getComputedStyle(el);
-        const family =
-            style.fontFamily
-                .split(",")
-                .map((s) => s.trim().replace(/^["']|["']$/g, ""))
-                .find((s) => s && s !== "??") || "";
-        values.set(key as Target, { size: parseFloat(style.fontSize) || 16, family });
+        values.set(key as Target, {
+            size: parseFloat(style.fontSize) || 16,
+            family: familyForDisplay(style.fontFamily, fonts),
+            weight: Number(style.fontWeight) || 400,
+        });
     }
     sample.remove();
     return values;
@@ -110,6 +139,7 @@ export function renderCard(
         };
         const metric = () => metrics.get(t)!;
         let updateSize = () => {};
+        let updateWeight = () => {};
         const stack = card.createDiv({ cls: "fs-stack" });
         function icon(el: HTMLElement, symbol: string, label: string, fn: () => void) {
             const b = el.createEl("button", { type: "button", cls: "fs-icon" });
@@ -119,20 +149,18 @@ export function renderCard(
             b.onclick = fn;
             return b;
         }
+        function inheritedFontLabel() {
+            const resolved =
+                t === "math" || t === "blockMath"
+                    ? "MathJax"
+                    : t === "emoji"
+                      ? tr("系统表情", "System emoji")
+                      : metric().family;
+            return resolved ? tr("跟随默认（" + resolved + "）", "Inherit (" + resolved + ")") : tr("跟随默认", "Inherit");
+        }
         function rows() {
             stack.empty();
-            if (!rule.fonts.length) {
-                const resolved =
-                    t === "math" || t === "blockMath"
-                        ? "MathJax"
-                        : t === "emoji"
-                          ? tr("系统表情", "System emoji")
-                          : metric().family;
-                stack.createDiv({
-                    cls: "fs-default",
-                    text: tr("Obsidian 默认", "Obsidian default") + (resolved ? " (" + resolved + ")" : ""),
-                });
-            }
+            if (!rule.fonts.length) stack.createDiv({ cls: "fs-default", text: inheritedFontLabel() });
             let dragging: number | undefined;
             for (const [i, c] of rule.fonts.entries()) {
                 const row = stack.createDiv({ cls: "fs-face" });
@@ -171,8 +199,6 @@ export function renderCard(
                     rows();
                 });
             }
-            resetFont.disabled = !rule.fonts.length && rule.weight === undefined;
-            weightBox.hidden = t === "emoji" || (!rule.fonts.length && rule.weight === undefined);
         }
         const select = card.createEl("button", { type: "button", cls: "fs-select" });
         select.createSpan({ text: tr("＋ 选择字体", "＋ Choose fonts") });
@@ -191,80 +217,90 @@ export function renderCard(
                     (c) => {
                         const i = rule.fonts.findIndex((f) => sameChoice(f, c));
                         if (i >= 0) rule.fonts.splice(i, 1);
-                        else if (rule.fonts.length < 256) rule.fonts.push(c);
+                        else if (rule.fonts.length < 256) {
+                            if (
+                                !rule.fonts.length &&
+                                rule.weight === undefined &&
+                                t !== "emoji" &&
+                                c.kind === "library"
+                            ) {
+                                const selected = studio.state.fonts.find((f) => f.id === c.hash);
+                                if (selected?.defaultWeight !== undefined) rule.weight = selected.defaultWeight;
+                            }
+                            rule.fonts.push(c);
+                        }
                         save();
                         rows();
                     },
-                    t === "emoji"
-                        ? undefined
-                        : {
-                              value: rule.weight,
-                              set: (n) => {
-                                  if (n === undefined) delete rule.weight;
-                                  else rule.weight = n;
-                                  weight.value = n?.toString() ?? "";
-                                  save();
-                                  rows();
-                              },
-                          },
+                    t === "emoji" ? undefined : weightControl,
                 ),
             );
         };
-        const weightBox = card.createEl("label", { cls: "fs-weight" });
-        weightBox.appendText(tr("字重", "Weight"));
-        const weight = weightBox.createEl("input", { type: "number" });
-        weight.placeholder = tr("跟随默认", "Inherit");
-        weight.min = "1";
-        weight.max = "1000";
-        weight.value = rule.weight?.toString() ?? "";
-        weight.onchange = () => {
-            if (!weight.value) delete rule.weight;
-            else if (weight.validity.valid) rule.weight = weight.valueAsNumber;
-            else {
-                weight.value = rule.weight?.toString() ?? "";
-                return;
+        function weightControl(parent: HTMLElement) {
+            const label = tr("字重", "Weight");
+            const { slider, field, button } = sliderRow(
+                parent, label, title + " " + label, tr("重置字重", "Reset weight"), () => set(undefined),
+            );
+            for (const input of [slider, field]) {
+                input.min = "1";
+                input.max = "1000";
+                input.step = "1";
             }
-            save();
-            rows();
-        };
-        let controls: HTMLDivElement | undefined;
-        if (t !== "emoji") controls = card.createDiv({ cls: "fs-slider" });
-        const actions = card.createDiv({ cls: "fs-reset" });
-        const resetFont = actions.createEl("button", {
-            type: "button",
-            text: tr("恢复默认字体", "Reset font"),
-        });
-        resetFont.onclick = () => {
-            rule.fonts = [];
-            delete rule.weight;
-            save();
-            paint();
-        };
-        if (controls) {
-            const resetSize = actions.createEl("button", {
-                type: "button",
-                text: tr("恢复默认字号", "Reset size"),
-            });
+            function sync() {
+                const value = String(rule.weight ?? metric().weight);
+                setSliderValue(slider, Number(value));
+                if (field !== field.ownerDocument.activeElement) field.value = value;
+                button.disabled = rule.weight === undefined;
+            }
+            function set(n?: number) {
+                if (n === undefined) delete rule.weight;
+                else rule.weight = n;
+                save();
+                sync();
+                if (n === undefined) field.win.requestAnimationFrame(sync);
+            }
+            slider.oninput = () => set(slider.valueAsNumber);
+            field.onchange = () => {
+                if (!field.validity.badInput && !field.value) set(undefined);
+                else if (field.validity.valid) set(field.valueAsNumber);
+                field.blur();
+            };
+            field.onblur = () => field.win.requestAnimationFrame(sync);
+            sync();
+            return sync;
+        }
+        if (t !== "emoji") {
+            updateWeight = weightControl(card);
+            const sizeLabel = tr("字号", "Size");
+            const { slider, field, readout, button: resetSize } = sliderRow(
+                card, sizeLabel, title + " " + sizeLabel, tr("重置字号", "Reset size"), () => {
+                    delete rule.size;
+                    save();
+                },
+            );
             const relative = isScale(t),
                 unit = relative ? "%" : "px",
                 [min, max] = sizeRange(t);
+            readout.addClass("fs-size-readout");
             let percent = false;
             let nativeSize = metric().size / (relative ? (rule.size ?? 100) / 100 : 1);
             const base = () => nativeSize;
             const visibleValue = () =>
                 relative ? (percent ? (rule.size ?? 100) : metric().size) : (rule.size ?? metric().size);
-            const slider = controls.createEl("input", { type: "range" });
-            const field = controls.createEl("input", { type: "number", cls: "fs-size-number" });
             let unitPicker: HTMLSelectElement | undefined;
             if (relative) {
-                unitPicker = controls.createEl("select", { cls: "fs-unit" });
+                const unitControl = readout.createDiv({ cls: "fs-unit-control" });
+                unitPicker = unitControl.createEl("select", { cls: "fs-unit" });
                 unitPicker.setAttr("aria-label", title + " " + tr("字号单位", "size unit"));
+                const arrow = unitControl.createSpan({ cls: "fs-unit-arrow" });
+                arrow.setAttr("aria-hidden", "true");
+                setIcon(arrow, "chevron-down");
                 for (const u of ["px", "%"]) unitPicker.createEl("option", { text: u, value: u });
                 unitPicker.onchange = () => {
                     percent = unitPicker!.value === "%";
                     sync();
                 };
-            } else controls.createSpan({ text: "px" });
+            } else readout.createSpan({ text: "px" });
             for (const e of [field, slider]) {
                 e.min = String(min);
                 e.step = "1";
@@ -284,7 +320,7 @@ export function renderCard(
                     );
                 }
                 slider.max = String(Math.min(hi, Math.max(percent ? 200 : 48, Math.ceil(n))));
-                slider.value = String(Math.round(n));
+                setSliderValue(slider, Math.round(n));
                 if (field !== field.ownerDocument.activeElement) field.value = String(Number(n.toFixed(1)));
                 resetSize.disabled = rule.size === undefined;
             };
@@ -296,7 +332,7 @@ export function renderCard(
                 save();
                 // Show immediate feedback during a drag, before the next layout measurement.
                 field.value = String(Number(n.toFixed(1)));
-                slider.value = String(n);
+                setSliderValue(slider, n);
                 resetSize.disabled = false;
             };
             slider.oninput = () => set(slider.valueAsNumber);
@@ -304,11 +340,7 @@ export function renderCard(
                 set(field.valueAsNumber);
                 field.blur();
             };
-            field.onblur = () => requestAnimationFrame(sync);
-            resetSize.onclick = () => {
-                delete rule.size;
-                save();
-            };
+            field.onblur = () => field.win.requestAnimationFrame(sync);
             updateSize = () => {
                 nativeSize = metric().size / (relative ? (rule.size ?? 100) / 100 : 1);
                 sync();
@@ -317,9 +349,9 @@ export function renderCard(
         }
         refresh = () => {
             const line = stack.querySelector<HTMLElement>(".fs-default");
-            if (line && t !== "math" && t !== "blockMath" && t !== "emoji")
-                line.setText(tr("Obsidian 默认", "Obsidian default") + " (" + metric().family + ")");
+            if (line) line.setText(inheritedFontLabel());
             updateSize();
+            updateWeight();
         };
         rows();
     }

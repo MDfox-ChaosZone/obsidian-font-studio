@@ -20,7 +20,8 @@ import {
 } from "./font-utils";
 import { missing, pack, parsePreset, unpack, validHash } from "./preset";
 import { ImportedFont, initial, SavedPreset, State } from "./types";
-import { stylesFor } from "./typography";
+import { stylesFor, WindowTypography } from "./typography";
+import { downloadRanges, EXAMPLE_BYTES } from "./download";
 import { StudioTab } from "./settings";
 
 const EXAMPLE_DOWNLOAD =
@@ -30,7 +31,8 @@ const EXAMPLE_SHA256 = "d269f22bb1ab170f297d1e09a11f46d86401e76a92b6a9ad24ee46b2
 export default class FontStudio extends Plugin {
     state: State = initial();
     tab!: StudioTab;
-    private sheets = new Map<Document, HTMLStyleElement>();
+    private sheets = new Map<Document, WindowTypography>();
+    private fontUrls = new Map<string, string>();
     private writes: Promise<void> = Promise.resolve();
     private imports: Promise<unknown> = Promise.resolve();
     private families: string[] = [];
@@ -52,9 +54,16 @@ export default class FontStudio extends Plugin {
     path(f: ImportedFont) {
         return normalizePath(this.fontRoot + "/" + f.id + "." + f.extension);
     }
-    url = (f: ImportedFont) => this.app.vault.adapter.getResourcePath(this.path(f));
+    url = (f: ImportedFont) => {
+        let url = this.fontUrls.get(f.id);
+        if (!url) {
+            url = this.app.vault.adapter.getResourcePath(this.path(f));
+            this.fontUrls.set(f.id, url);
+        }
+        return url;
+    };
     async onload() {
-        const data = await this.loadData();
+        const data: unknown = await this.loadData();
         if (data != null) this.state = this.decode(data);
         this.tab = new StudioTab(this.app, this);
         this.addSettingTab(this.tab);
@@ -74,14 +83,15 @@ export default class FontStudio extends Plugin {
             name: this.tr("切换字体预设", "Switch font preset"),
             callback: () => new Picker(this).open(),
         });
-        this.attach(document);
+        this.attach(this.app.workspace.containerEl.ownerDocument);
         this.app.workspace.iterateAllLeaves((leaf) => this.attach(leaf.view.containerEl.ownerDocument));
         this.registerEvent(this.app.workspace.on("window-open", (_, win) => this.attach(win.document)));
         this.registerEvent(this.app.workspace.on("window-close", (_, win) => this.detach(win.document)));
     }
-    private decode(raw: State): State {
+    private decode(data: unknown): State {
+        const raw = data as Partial<State> | null;
         if (
-            raw.version !== 1 ||
+            raw?.version !== 1 ||
             !Array.isArray(raw.fonts) ||
             !Array.isArray(raw.presets) ||
             !raw.presets.length
@@ -93,18 +103,17 @@ export default class FontStudio extends Plugin {
         const presets = raw.presets.map((p) => ({ ...parsePreset(p), id: p.id }));
         return {
             version: 1,
+            librarySplit: Number.isFinite(raw.librarySplit) ? raw.librarySplit : undefined,
             fonts,
             presets,
-            active: presets.some((p) => p.id === raw.active) ? raw.active : presets[0].id,
+            active: presets.find((p) => p.id === raw.active)?.id ?? presets[0].id,
         };
     }
     private attach(doc: Document) {
         if (this.sheets.has(doc) || this.stopped) return;
-        const el = doc.createElement("style");
-        el.dataset.fontStudio = "typography";
-        doc.head.appendChild(el);
-        this.sheets.set(doc, el);
-        el.textContent = stylesFor(this.current, this.state.fonts, this.url);
+        const sheet = new WindowTypography(doc);
+        this.sheets.set(doc, sheet);
+        sheet.apply(stylesFor(this.current, this.state.fonts, this.url), () => this.tab.updateReadouts());
     }
     private detach(doc: Document) {
         this.sheets.get(doc)?.remove();
@@ -112,12 +121,14 @@ export default class FontStudio extends Plugin {
     }
     onunload() {
         this.stopped = true;
+        this.exampleController?.abort();
+        this.exampleNotice?.hide();
         this.tab?.hide();
         for (const doc of this.sheets.keys()) this.detach(doc);
     }
     async onExternalSettingsChange() {
         await this.writes;
-        const data = await this.loadData();
+        const data: unknown = await this.loadData();
         if (data) {
             this.state = this.decode(data);
             this.refresh();
@@ -125,13 +136,12 @@ export default class FontStudio extends Plugin {
         }
     }
     private refresh() {
-        const css = stylesFor(this.current, this.state.fonts, this.url);
-        for (const sheet of this.sheets.values()) if (sheet.textContent !== css) sheet.textContent = css;
+        const styles = stylesFor(this.current, this.state.fonts, this.url);
+        for (const sheet of this.sheets.values()) sheet.apply(styles, () => this.tab.updateReadouts());
     }
     changed() {
         this.refresh();
-        this.tab?.updateReadouts();
-        const snapshot = JSON.parse(JSON.stringify(this.state));
+        const snapshot = structuredClone(this.state);
         const write = this.writes.then(() => this.saveData(snapshot));
         this.writes = write.catch((e) => this.report(e));
         return write;
@@ -180,6 +190,7 @@ export default class FontStudio extends Plugin {
         const adapter = this.app.vault.adapter;
         if (!(await adapter.exists(this.fontRoot))) await adapter.mkdir(this.fontRoot);
         await adapter.writeBinary(this.path(meta), bytes);
+        this.fontUrls.delete(meta.id);
     }
     clearLibrary() {
         return this.enqueue(async () => {
@@ -231,31 +242,56 @@ export default class FontStudio extends Plugin {
             );
         });
     }
-    private downloadingExample = false;
+    private exampleController?: AbortController;
+    private exampleNotice?: Notice;
+    exampleStatus?: { label: string; received?: number };
+
     async downloadExample() {
-        if (this.downloadingExample) return;
-        this.downloadingExample = true;
-        const progress = new Notice(
-            this.tr(
-                "正在从 GitHub 下载作者示例方案…",
-                "Downloading the author’s example preset from GitHub…",
-            ),
-            0,
-        );
+        if (this.exampleController) return;
+        const controller = new AbortController();
+        this.exampleController = controller;
+        const notice = new Notice("", 0);
+        this.exampleNotice = notice;
+        const downloading = this.tr("正在下载作者示例方案", "Downloading the author’s preset");
+        const update = (label: string, received?: number) => {
+            if (controller.signal.aborted) return;
+            this.exampleStatus = { label, received };
+            this.tab.updateDownloadStatus();
+            notice.setMessage(label);
+        };
+        const report = (received: number) => {
+            const percent = Math.floor((100 * received) / EXAMPLE_BYTES);
+            const mib = (bytes: number) => (bytes / 1048576).toFixed(1);
+            update(`${downloading} · ${percent}%（${mib(received)} / ${mib(EXAMPLE_BYTES)} MiB）`, received);
+        };
         try {
-            const { arrayBuffer } = await requestUrl({ url: EXAMPLE_DOWNLOAD });
+            report(0);
+            const arrayBuffer = await downloadRanges(
+                EXAMPLE_BYTES,
+                (start, end) =>
+                    requestUrl({ url: EXAMPLE_DOWNLOAD, headers: { Range: `bytes=${start}-${end}` } }),
+                report,
+                controller.signal,
+            );
+            update(this.tr("正在校验示例方案…", "Verifying the preset…"));
             if ((await sha256(arrayBuffer)) !== EXAMPLE_SHA256)
                 throw Error(
                     this.tr("示例包校验失败，请重新下载。", "Example checksum mismatch. Please retry."),
                 );
             if (this.stopped) return;
-            progress.setMessage(this.tr("正在导入示例方案和字体…", "Importing the preset and fonts…"));
+            update(this.tr("正在导入示例方案和字体…", "Importing the preset and fonts…"));
             await this.importPreset(
                 new File([arrayBuffer], "font-studio-example.zip", { type: "application/zip" }),
             );
+        } catch (error) {
+            if (!this.stopped) throw error;
         } finally {
-            this.downloadingExample = false;
-            progress.hide();
+            controller.abort();
+            this.exampleController = undefined;
+            this.exampleStatus = undefined;
+            this.exampleNotice = undefined;
+            notice.hide();
+            this.tab.updateDownloadStatus();
         }
     }
     importPreset(file: File) {
@@ -299,7 +335,7 @@ export default class FontStudio extends Plugin {
         );
         const folder = "Font Studio Exports";
         if (!(await this.app.vault.adapter.exists(folder))) await this.app.vault.createFolder(folder);
-        const safe = p.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 70);
+        const safe = p.name.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_").slice(0, 70);
         const file = await this.app.vault.createBinary(
             normalizePath(folder + "/" + safe + "-" + createId().slice(0, 8) + (bundle ? ".zip" : ".json")),
             bytes.buffer,

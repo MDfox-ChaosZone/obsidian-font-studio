@@ -12,15 +12,11 @@
     padding: 2px 0 18px;
 }
 .fs-toolbar,
-.fs-extra,
 .fs-library-head,
 .fs-actions,
 .fs-card-head,
-.fs-reset,
 .fs-face,
-.fs-slider,
-.fs-subtabs,
-.fs-weight {
+.fs-subtabs {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -33,7 +29,14 @@
 }
 .fs-toolbar {
     margin: 0 0 13px;
-    row-gap: 8px;
+    flex-wrap: nowrap;
+}
+.fs-toolbar > button {
+    flex: none;
+    white-space: nowrap;
+}
+.fs-toolbar button.fs-preset-more {
+    display: none;
 }
 .fs-toolbar > label,
 .fs-library-head > strong,
@@ -45,7 +48,9 @@
 .fs-toolbar > label {
     margin-right: 2px;
 }
-.fs-extra,
+.fs-download-example {
+    margin-inline-start: auto;
+}
 .fs-actions {
     margin-left: auto;
     flex-wrap: wrap;
@@ -146,8 +151,7 @@
 }
 .fs-card-head small,
 .fs-split,
-.fs-weight,
-.fs-slider > span {
+.fs-slider-label {
     font-size: 11px;
     color: var(--text-muted);
 }
@@ -213,19 +217,55 @@
     width: 100%;
 }
 .fs-slider {
-    margin: 3px 0 2px;
-    gap: 2px;
-    min-height: 22px;
+    display: grid;
+    grid-template-columns: 3.4ch minmax(0, 1fr) var(--fs-readout-width, 48px) 24px;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
+}
+.fs-card:has(.fs-unit) {
+    --fs-readout-width: 68px;
+}
+.fs-card {
+    --fs-readout-width: 56px;
+}
+.fs-slider-label {
+    white-space: nowrap;
+}
+.fs-slider:lang(en) {
+    grid-template-columns: 5.5ch minmax(0, 1fr) var(--fs-readout-width, 48px) 24px;
 }
 .fs-slider input[type="range"] {
-    flex: 1;
+    --slider-thumb-width-active: 12px;
+    --slider-thumb-height-active: 12px;
+    appearance: none;
+    display: block;
     min-width: 0;
-    width: 0;
-    margin: 0 5px 0 0;
+    width: 100%;
+    height: 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
 }
-.fs-manager .fs-slider .fs-size-number {
+.fs-slider input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 0;
+    border-radius: 4px;
+    background: linear-gradient(to right, var(--interactive-accent) var(--fs-fill), var(--background-modifier-border-hover) var(--fs-fill));
+}
+.fs-readout {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.fs-slider input.fs-size-number {
     appearance: textfield;
-    width: 4ch;
+    width: 5ch;
     min-width: 28px;
     height: 23px;
     padding: 0;
@@ -239,23 +279,27 @@
 .fs-size-number::-webkit-inner-spin-button {
     appearance: none;
 }
-.fs-manager .fs-size-number:focus {
+.fs-slider .fs-size-number:focus {
     outline: 1px solid var(--fs-accent);
 }
-.fs-reset button {
-    flex: 1;
-    min-width: 0;
+.fs-slider button.fs-reset-icon {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+    padding: 0;
+    box-shadow: none;
+    border: 0;
+    background: transparent;
     color: var(--text-muted);
 }
-.fs-weight {
-    justify-content: space-between;
+.fs-slider button.fs-reset-icon:disabled {
+    opacity: 0.4;
 }
-.fs-weight[hidden] {
-    display: none;
-}
-.fs-weight input {
-    width: 88px;
-    height: 23px;
+.fs-slider button.fs-reset-icon:not(:disabled):hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
 }
 .fs-subtabs button[aria-pressed="true"] {
     color: var(--fs-accent);
@@ -278,17 +322,6 @@
     text-align: center;
     color: var(--text-muted);
     font-size: 12px;
-}
-.fs-library h3 {
-    margin: 16px 0 5px;
-    font-size: 14px;
-}
-.fs-library .setting-item {
-    padding: 5px 0;
-}
-.fs-specimen {
-    font-size: 18px;
-    margin: 3px 0 10px;
 }
 .fs-measure {
     position: absolute !important;
@@ -353,12 +386,21 @@
 .fs-name {
     width: 100%;
 }
-.fs-preview {
-    font: var(--font-text-size) var(--font-text);
-}
 .fs-warning {
     color: var(--text-warning);
     font-size: 12px;
+}
+@container (max-width: 700px) {
+    .fs-toolbar {
+        gap: 4px;
+    }
+    .fs-toolbar > button {
+        padding-inline: 6px;
+    }
+    .fs-toolbar select {
+        min-width: 76px;
+        text-overflow: ellipsis;
+    }
 }
 @container (max-width:560px) {
     .fs-grid {
@@ -367,7 +409,18 @@
     .fs-toolbar {
         gap: 5px;
     }
-    .fs-extra,
+    .fs-toolbar button.fs-preset-action {
+        display: none;
+    }
+    .fs-toolbar button.fs-preset-more {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .fs-preset-more svg {
+        width: 16px;
+        height: 16px;
+    }
     .fs-actions {
         margin-left: 0;
     }
@@ -379,7 +432,9 @@
     }
     .fs-toolbar select {
         flex: 1;
+        min-width: 0;
         max-width: 170px;
+        text-overflow: ellipsis;
     }
 }
 .is-mobile .fs-manager button,
@@ -391,23 +446,47 @@
 .vertical-tab-content.fs-settings {
     padding-inline: clamp(14px, 2vw, 26px);
 }
-.fs-manager .fs-slider .fs-unit {
-    width: 35px;
-    min-width: 0;
-    height: 22px;
-    min-height: 22px;
-    border: 0;
-    padding: 0 10px 0 1px;
-    background-color: transparent;
-    color: var(--text-muted);
-    font-size: 11px;
-    background-position: right 0 center;
-    background-size: 9px;
+.fs-size-readout {
+    gap: 3px;
 }
-.fs-manager .fs-slider .fs-size-number {
-    width: 5ch;
+.fs-manager .fs-size-readout select.fs-unit {
+    font: inherit;
+    color: inherit;
+}
+.fs-manager .fs-size-readout input.fs-size-number {
+    flex: 1;
+    min-width: 0;
+}
+.fs-unit-control {
+    position: relative;
+}
+.fs-manager .fs-size-readout select.fs-unit {
+    appearance: none;
+    width: auto;
+    height: 24px;
+    min-height: 24px;
+    border: 0;
+    padding: 0 13px 0 0;
+    background: transparent;
+    box-shadow: none;
+}
+.fs-unit-arrow {
+    position: absolute;
+    inset-inline-end: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+}
+.fs-unit-arrow svg {
+    display: block;
+    width: 12px;
+    height: 12px;
 }
 .fs-slider input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    position: static;
+    margin-top: -4px;
     height: 12px;
     width: 12px;
     background: var(--interactive-accent);
@@ -418,20 +497,268 @@
         0 1px 3px var(--background-modifier-border);
 }
 
-.fs-picker-weight {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+.fs-picker > .fs-slider {
+    grid-template-columns: auto minmax(0, 1fr) 5ch 24px;
     border-top: 1px solid var(--background-modifier-border);
     padding: 6px 3px 0;
-    color: var(--text-muted);
-    font-size: 12px;
-}
-.fs-picker-weight input {
-    width: 80px;
-    height: 24px;
 }
 .fs-face[draggable="true"] {
     cursor: grab;
+}
+
+.fs-download-progress {
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+.fs-download-progress progress {
+    display: block;
+    width: 100%;
+    height: 6px;
+    margin-top: 5px;
+    accent-color: var(--interactive-accent);
+}
+.fs-library-list {
+    display: grid;
+    gap: 10px;
+    margin-top: 14px;
+}
+.fs-family-row {
+    display: grid;
+    grid-template-columns: minmax(0, var(--fs-library-split, 48%)) 8px minmax(0, 1fr) 30px;
+    align-items: center;
+    gap: 3px;
+    padding: 12px 13px;
+    min-height: 86px;
+    box-sizing: border-box;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 7px;
+    background: var(--background-primary-alt);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.fs-family-row:hover {
+    border-color: color-mix(in srgb, var(--interactive-accent) 30%, var(--background-modifier-border));
+}
+.fs-family-row.fs-drop-target {
+    outline: 2px solid var(--interactive-accent);
+}
+.fs-family-left {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) minmax(0, 36%);
+    align-items: center;
+    gap: 6px;
+}
+.fs-family-name,
+.fs-family-info > strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.fs-family-name {
+    font-size: 16px;
+    line-height: 1.4;
+    font-weight: 400;
+}
+.fs-manager button.fs-family-handle,
+.fs-manager button.fs-family-delete {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    color: var(--text-muted);
+}
+.fs-manager button.fs-family-handle {
+    width: 16px;
+    height: 28px;
+    cursor: grab;
+    touch-action: none;
+}
+.fs-family-handle svg {
+    width: 14px;
+    height: 14px;
+}
+.fs-manager button.fs-family-delete {
+    width: 30px;
+    height: 30px;
+}
+.fs-family-delete svg {
+    width: 15px;
+    height: 15px;
+}
+.fs-manager button.fs-family-delete:hover {
+    color: var(--text-error);
+}
+.fs-family-controls {
+    display: grid;
+    min-width: 0;
+    gap: 5px;
+}
+.fs-manager .fs-family-controls select,
+.fs-manager .fs-family-axis input[type="number"] {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--background-modifier-border);
+    background-color: var(--background-primary);
+    box-shadow: none;
+    height: 25px;
+    min-height: 25px;
+    border-radius: 4px;
+    font-size: 12px;
+}
+.fs-family-controls select:disabled {
+    opacity: 0.72;
+    color: var(--text-muted);
+}
+.fs-family-axis {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px;
+    align-items: center;
+    gap: 7px;
+}
+.fs-family-axis input[type="range"] {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+}
+.fs-family-axis input[type="number"] {
+    padding: 2px 5px;
+    appearance: textfield;
+}
+.fs-family-axis input::-webkit-inner-spin-button {
+    appearance: none;
+}
+.fs-family-divider {
+    background: linear-gradient(var(--background-modifier-border), var(--background-modifier-border))
+        center/1px 100% no-repeat;
+    align-self: stretch;
+    min-height: 38px;
+    cursor: col-resize;
+    touch-action: none;
+}
+.fs-family-divider:hover,
+.fs-family-divider:focus-visible {
+    background-image: linear-gradient(var(--interactive-accent), var(--interactive-accent));
+}
+.fs-family-info {
+    display: grid;
+    min-width: 0;
+    align-content: center;
+}
+.fs-family-info > strong {
+    font: 500 13px/1.4 var(--font-interface);
+}
+.fs-family-info > small {
+    margin-top: 4px;
+    color: var(--text-muted);
+    font: 11px/1.45 var(--font-interface);
+    overflow-wrap: anywhere;
+}
+.fs-family-tags {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-top: 7px;
+}
+.fs-family-tags:empty {
+    display: none;
+}
+.fs-family-tags > span {
+    padding: 1px 7px;
+    min-height: 18px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-muted);
+    background: var(--background-modifier-hover);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 99px;
+    font: 11px/1.1 var(--font-interface);
+}
+.fs-info {
+    position: relative;
+}
+.fs-library-tip {
+    display: none;
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    bottom: 100%;
+    width: min(365px, 65vw);
+    box-sizing: border-box;
+    padding: 8px 10px;
+    font: 12px/1.5 var(--font-interface);
+    color: var(--text-normal);
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 6px;
+    box-shadow: var(--shadow-s);
+}
+.fs-info:hover .fs-library-tip,
+.fs-info:focus-within .fs-library-tip {
+    display: block;
+}
+@container (max-width:470px) {
+    .fs-family-row {
+        grid-template-columns: minmax(0, 1fr) 26px;
+        gap: 7px 3px;
+        padding: 10px;
+    }
+    .fs-family-left {
+        grid-column: 1;
+        grid-row: 1;
+    }
+    .fs-family-delete {
+        grid-column: 2;
+        grid-row: 1;
+    }
+    .fs-family-divider {
+        display: none;
+    }
+    .fs-family-info {
+        grid-column: 1/-1;
+        padding-left: 22px;
+    }
+}
+.fs-family-variant {
+    position: relative;
+    min-width: 0;
+}
+.fs-manager .fs-family-variant select {
+    appearance: none;
+    background-image: none;
+    padding-inline: 5px 16px;
+    font-size: 11px;
+}
+.fs-family-variant > span {
+    position: absolute;
+    right: 5px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-faint);
+    pointer-events: none;
+}
+.fs-family-variant svg {
+    width: 11px;
+    height: 11px;
+    display: block;
+}
+.fs-family-axis input[type="range"] {
+    background: linear-gradient(
+        to right,
+        var(--interactive-accent) var(--fs-axis-fill),
+        var(--background-modifier-border) var(--fs-axis-fill)
+    );
+    height: 5px;
+    border-radius: 4px;
+}
+.fs-family-axis input[type="range"]::-webkit-slider-thumb {
+    width: 12px;
+    height: 12px;
+    background: var(--interactive-accent);
+    border: 0;
+    box-shadow: none;
 }

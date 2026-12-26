@@ -34,7 +34,7 @@ export function fontFaces(
         })
         .join("\n");
 }
-export function stylesFor(p: Preset, fonts: ImportedFont[], url: UrlFor): string {
+export function stylesFor(p: Preset, fonts: ImportedFont[], url: UrlFor) {
     const css: string[] = [],
         faces = new Map<string, string>();
     const rule = (sel: string, props: Record<string, string | number | undefined>) => {
@@ -45,10 +45,10 @@ export function stylesFor(p: Preset, fonts: ImportedFont[], url: UrlFor): string
         if (body) css.push(sel + "{" + body + "}");
     };
     function families(choices: Choice[], emoji = false): string[] {
-        return choices.flatMap((c, i) => {
+        return choices.flatMap((c) => {
             if (c.kind === "local") {
                 if (!emoji) return [quoteFamily(c.name)];
-                const alias = "FS_emoji_local_" + i;
+                const alias = "FS_emoji_local_" + Array.from(c.name, ch => ch.codePointAt(0)!.toString(16)).join("_");
                 faces.set(
                     alias,
                     "@font-face{font-family:" +
@@ -100,7 +100,7 @@ export function stylesFor(p: Preset, fonts: ImportedFont[], url: UrlFor): string
         ".nav-file-title,.nav-folder-title,.tree-item-self,.view-header,.workspace-tab-header,.status-bar,.menu,.suggestion-item,.modal-title,.vertical-tab-header,.setting-item,.search-input-container,.fs-ui-example",
         { "font-weight": ui.weight },
     );
-    const notes = ":is(.markdown-source-view,.markdown-preview-view,.fs-preview)";
+    const notes = ":is(.markdown-source-view,.markdown-preview-view)";
     rule(notes, {
         "--font-text-size": content.size ? "var(--fs-note-size)" : undefined,
         "--font-preferred-size": content.size ? "var(--fs-note-size)" : undefined,
@@ -164,5 +164,76 @@ export function stylesFor(p: Preset, fonts: ImportedFont[], url: UrlFor): string
             "font-weight": override(mer.weight),
         },
     );
-    return [...faces.values(), ...css].join("\n");
+    return { faces, rules: css.join("\n") };
+}
+
+// Each pop-out can adopt only stylesheets created by its own window.
+export class TypographySheet {
+    private readonly sheet: CSSStyleSheet;
+    private css = "";
+
+    constructor(private doc: Document) {
+        this.sheet = new doc.defaultView!.CSSStyleSheet();
+        doc.adoptedStyleSheets.push(this.sheet);
+    }
+
+    update(css: string) {
+        if (this.css === css) return;
+        this.sheet.replaceSync(css);
+        this.css = css;
+    }
+
+    remove() {
+        const sheets = this.doc.adoptedStyleSheets;
+        const index = sheets.indexOf(this.sheet);
+        if (index >= 0) sheets.splice(index, 1);
+    }
+}
+
+export class WindowTypography {
+    private rules: TypographySheet;
+    private families = new Map<string, TypographySheet>();
+    private revision = 0;
+
+    constructor(private doc: Document) {
+        this.rules = new TypographySheet(doc);
+    }
+
+    apply({ faces, rules }: ReturnType<typeof stylesFor>, onReady: () => void) {
+        const revision = ++this.revision;
+        for (const [family, css] of faces) {
+            let sheet = this.families.get(family);
+            if (!sheet) {
+                sheet = new TypographySheet(this.doc);
+                this.families.set(family, sheet);
+            }
+            sheet.update(css);
+        }
+        const commit = () => {
+            if (revision !== this.revision) return;
+            this.rules.update(rules);
+            for (const [family, sheet] of this.families) {
+                if (!faces.has(family)) {
+                    sheet.remove();
+                    this.families.delete(family);
+                }
+            }
+            onReady();
+        };
+        // Keep the previous stack painted while a newly selected face decodes.
+        const loading = [];
+        for (const font of this.doc.fonts) {
+            if (faces.has(font.family.replace(/^"|"$/g, "")) && (font.status === "unloaded" || font.status === "loading"))
+                loading.push(font.load());
+        }
+        if (loading.length) void Promise.allSettled(loading).then(commit);
+        else commit();
+    }
+
+    remove() {
+        this.revision++;
+        this.rules.remove();
+        for (const sheet of this.families.values()) sheet.remove();
+        this.families.clear();
+    }
 }
